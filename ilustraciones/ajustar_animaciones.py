@@ -2664,7 +2664,7 @@ SCREW_51 = (17.8, 31.2)
 ARM_71 = (1.5, 18.0)
 
 
-def retiro_mango(g, src_51, src_71):
+def retiro_mango(g, src_51, src_71, key_stl=None):
     nodes = g.doc["nodes"]
     idx = {n["name"]: k for k, n in enumerate(nodes)}
     freeze_final(g)
@@ -2687,8 +2687,12 @@ def retiro_mango(g, src_51, src_71):
     s71 = Glb(src_71)
     t71 = tracks_of(s71, {"Brazo_de_punteria_distal", "Perilla_del_brazo_de_punteria"})
     key = len(nodes)
-    nodes.append({"name": "Llave_hexagonal_8_tornillo_de_conexion", "mesh": copy_node_mesh(g, src_51, "Llave_hex8_malla"),
-                  "scale": [TINY] * 3})
+    # Llave en T (Llave_T_para quitar tornillo de conexion_mango.stl, mm): punta hexagonal de 8 mm en z 0, caña Φ10 y
+    # barra en T a 235-245 mm. Tiene el mismo marco que la llave hexagonal del 5.1 (punta en z 0, mango hacia +z), así
+    # que hace el mismo recorrido.
+    key_mesh = (stl_mesh(g, key_stl, "Llave_en_T_tornillo_de_conexion", [0.72, 0.74, 0.78, 1.0]) if key_stl
+                else copy_node_mesh(g, src_51, "Llave_hex8_malla"))
+    nodes.append({"name": "Llave_en_T_tornillo_de_conexion", "mesh": key_mesh, "scale": [TINY] * 3})
     nodes[conj]["children"].append(key)
     T = 44.0
     fps = 30
@@ -2743,7 +2747,7 @@ if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
     if action == "retiro_mango":             # paso 8.1, a partir del 7.8 ya ajustado (tmp-a25)
         glb = Glb(src)
-        retiro_mango(glb, sys.argv[4], sys.argv[5])
+        retiro_mango(glb, *sys.argv[4:7])
         glb.save(dst)
         sys.exit()
     if action == "segundo_tornillo":         # paso 7.8, a partir del 7.7 ya ajustado (tmp-a24)
