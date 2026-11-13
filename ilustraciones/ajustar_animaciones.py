@@ -2655,8 +2655,97 @@ def outer_first(g, idx, Mc):
     return h[0]
 
 
+# ---------- Paso 8.1: retiro del instrumental no implantable ----------
+# Para soltar el mango primero salen los dos manguitos exteriores (por su eje) y el brazo de puntería distal (la
+# perilla se desenrosca y el brazo se aparta: el 7.1 al revés). Luego la llave hexagonal de 8 mm afloja y saca el
+# tornillo de conexión M12: es el mismo movimiento con que se apretó en el 5.1 (17,8-31,2 s), al revés. Por último el
+# mango sale hacia arriba por el eje del clavo. Quedan el clavo, la hoja helicoidal y los dos tornillos distales.
+SCREW_51 = (17.8, 31.2)
+ARM_71 = (1.5, 18.0)
+
+
+def retiro_mango(g, src_51, src_71):
+    nodes = g.doc["nodes"]
+    idx = {n["name"]: k for k, n in enumerate(nodes)}
+    freeze_final(g)
+    clip = g.doc["animations"][0]
+    conj = idx["Clavo_cefalomedular_conjunto"]
+
+    def tracks_of(glb, names):
+        out = {}
+        c = glb.doc["animations"][0]
+        for ch in c["channels"]:
+            nm = glb.doc["nodes"][ch["target"]["node"]]["name"]
+            if nm in names:
+                sm = c["samplers"][ch["sampler"]]
+                out[(nm, ch["target"]["path"])] = (glb.array(sm["input"])[:, 0].astype(float), glb.array(sm["output"]).astype(float),
+                                                   sm.get("interpolation", "LINEAR"))
+        return out
+
+    s51 = Glb(src_51)
+    t51 = tracks_of(s51, {"Tornillo_de_conexion_M12x1.5", "Llave_hexagonal_8_tornillo_de_conexion"})
+    s71 = Glb(src_71)
+    t71 = tracks_of(s71, {"Brazo_de_punteria_distal", "Perilla_del_brazo_de_punteria"})
+    key = len(nodes)
+    nodes.append({"name": "Llave_hexagonal_8_tornillo_de_conexion", "mesh": copy_node_mesh(g, src_51, "Llave_hex8_malla"),
+                  "scale": [TINY] * 3})
+    nodes[conj]["children"].append(key)
+    T = 44.0
+    fps = 30
+    t = np.arange(0, T + 1e-9, 1 / fps)
+    ease = lambda a_, b_: smooth((t - a_) / (b_ - a_))
+    hide_after = lambda a_: np.where((t < a_)[:, None], 1.0, TINY) * np.ones((len(t), 3))
+    tracks = []
+    # 1) Los dos manguitos salen por su eje (0,5-5 s).
+    for name in ("Manguito_exterior_distal", "Manguito_exterior_distal_2"):
+        k = idx[name]
+        p0 = np.array(nodes[k]["translation"], float)
+        tracks.append((k, "translation", p0[None, :] - (0.22 * ease(0.5, 5.0))[:, None] * np.array([[1.0, 0.0, 0.0]]), "LINEAR"))
+        tracks.append((k, "scale", hide_after(5.2), "STEP"))
+    # 2) Brazo de puntería: el 7.1 al revés, de 18 s a 1,5 s, en 6-17 s.
+    a0, a1 = 6.0, 17.0
+    old = np.clip(ARM_71[1] - (t - a0) * (ARM_71[1] - ARM_71[0]) / (a1 - a0), ARM_71[0], ARM_71[1])
+    for name in ("Brazo_de_punteria_distal", "Perilla_del_brazo_de_punteria"):
+        for path in ("translation", "rotation"):
+            if (name, path) in t71:
+                tracks.append((idx[name], path, sample(t71[(name, path)], old), "LINEAR"))
+        tracks.append((idx[name], "scale", hide_after(a1 + 0.1), "STEP"))
+    # 3) Tornillo de conexión y llave: el 5.1 al revés (13,4 s), en 18-31,4 s.
+    b0 = 18.0
+    old = np.clip(SCREW_51[1] - (t - b0), SCREW_51[0], SCREW_51[1])
+    scr = idx["Tornillo_malla"]
+    for path in ("translation", "rotation"):
+        tracks.append((scr, path, sample(t51[("Tornillo_de_conexion_M12x1.5", path)], old), "LINEAR"))
+    tracks.append((scr, "scale", hide_after(b0 + (SCREW_51[1] - SCREW_51[0]) - 0.05), "STEP"))
+    for path in ("translation", "rotation"):
+        tracks.append((key, path, sample(t51[("Llave_hexagonal_8_tornillo_de_conexion", path)], old), "LINEAR"))
+    kt, kv, _ = t51[("Llave_hexagonal_8_tornillo_de_conexion", "scale")]
+    shown = sample((kt, kv, "STEP"), old)[:, 0] > 0.5
+    tracks.append((key, "scale", np.where((shown & (t >= b0))[:, None], 1.0, TINY) * np.ones((len(t), 3)), "STEP"))
+    # 4) El mango sale hacia arriba por el eje del clavo (33-38 s) y deja de verse.
+    up = NAIL_AXIS_C / np.linalg.norm(NAIL_AXIS_C)
+    m = idx["Mango_malla"]
+    tracks.append((m, "translation", (0.22 * ease(33.0, 38.0))[:, None] * up[None, :], "LINEAR"))
+    tracks.append((m, "scale", hide_after(38.1), "STEP"))
+    new_input = g.append(t[:, None], "SCALAR")
+    clip["channels"], clip["samplers"] = [], []
+    for node, path, values, interp in tracks:
+        if path == "rotation":
+            values = values / np.linalg.norm(values, axis=1, keepdims=True)
+        clip["samplers"].append({"input": new_input, "output": g.append(values, "VEC4" if path == "rotation" else "VEC3"),
+                                 "interpolation": interp})
+        clip["channels"].append({"sampler": len(clip["samplers"]) - 1, "target": {"node": node, "path": path}})
+    clip["name"] = "Paso8_1_retiro_del_instrumental_no_implantable"
+    print(f"8.1: manguitos 0,5-5 s; brazo distal 6-17 s; llave y tornillo de conexión 18-31,4 s; mango 33-38 s; dura {T:.0f} s")
+
+
 if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
+    if action == "retiro_mango":             # paso 8.1, a partir del 7.8 ya ajustado (tmp-a25)
+        glb = Glb(src)
+        retiro_mango(glb, sys.argv[4], sys.argv[5])
+        glb.save(dst)
+        sys.exit()
     if action == "segundo_tornillo":         # paso 7.8, a partir del 7.7 ya ajustado (tmp-a24)
         glb = Glb(src)
         segundo_tornillo(glb)
