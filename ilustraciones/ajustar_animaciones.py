@@ -2601,6 +2601,8 @@ def segundo_tornillo(g):
     nodes.append({"name": "Manguito_exterior_distal_2", "mesh": sleeve1["mesh"], "rotation": sleeve1["rotation"],
                   "translation": [sleeve1["translation"][0] + (c1o - outer_first(g, idx, Mc)), 0.0, SECOND_Z]})
     nodes[conj]["children"].append(sleeve2)
+    # El manguito del primer tornillo ya no está: solo queda el del orificio donde se hace el bloqueo estático.
+    sleeve1["scale"] = [TINY] * 3
     for name, x0, x1 in (("Perforacion_primera_cortical_distal", c1o, c1i), ("Perforacion_segunda_cortical_distal", c2i, c2o)):
         src_hole = nodes[idx[name]]
         depth_mesh = g.doc["accessors"][g.doc["meshes"][src_hole["mesh"]]["primitives"][0]["attributes"]["POSITION"]]["max"][2]
@@ -2703,6 +2705,8 @@ def retiro_mango(g, src_51, src_71, key_stl=None):
     # 1) Los dos manguitos salen por su eje (0,5-5 s).
     for name in ("Manguito_exterior_distal", "Manguito_exterior_distal_2"):
         k = idx[name]
+        if max(nodes[k].get("scale", [1, 1, 1])) < 0.01:       # ya no está (se quitó en el 7.8)
+            continue
         p0 = np.array(nodes[k]["translation"], float)
         tracks.append((k, "translation", p0[None, :] - (0.22 * ease(0.5, 5.0))[:, None] * np.array([[1.0, 0.0, 0.0]]), "LINEAR"))
         tracks.append((k, "scale", hide_after(5.2), "STEP"))
