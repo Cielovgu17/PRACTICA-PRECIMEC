@@ -2564,8 +2564,104 @@ def tornillo_distal(g, screw_stl, shaft_stl, handle_stl, pin_stl):
           f"{turns:.0f} vueltas 20,5-31 s; el atornillador sale 33-37 s; dura {T:.0f} s")
 
 
+# ---------- Paso 7.8: segundo tornillo de bloqueo distal ----------
+# El clavo tiene un segundo orificio distal, redondo, más arriba (centro en z SECOND_Z del marco del clavo, mismo eje x),
+# y el brazo de puntería otro agujero alineado con él. Como pidió Cielo, no se repite todo el proceso: el manguito
+# exterior ya está puesto en ese agujero del brazo y el orificio ya está perforado (se marcan las dos corticales);
+# solo se ve cómo entra el segundo tornillo de 32 mm con el atornillador y cómo sale el atornillador.
+SECOND_Z = float(__import__("os").environ.get("SECOND_Z", 0.0445))
+
+
+def segundo_tornillo(g):
+    nodes = g.doc["nodes"]
+    idx = {n["name"]: k for k, n in enumerate(nodes)}
+    freeze_final(g)
+    clip = g.doc["animations"][0]
+    conj = idx["Clavo_cefalomedular_conjunto"]
+    Mc = world_matrix(g, conj)
+    o, d = np.array([-0.3, 0.0, SECOND_Z]), np.array([1.0, 0.0, 0.0])
+    fem, can, nail = idx["Femur_derecho"], idx["Canal_medular_esquematico"], idx["Clavo_malla"]
+    rel = lambda i: np.linalg.inv(Mc) @ world_matrix(g, i)
+    outer = ray_hits(g, fem, rel(fem), o, d) - 0.3
+    inner = ray_hits(g, can, rel(can), o, d) - 0.3
+    c1o, c1i, c2i, c2o = outer[0], inner[0], inner[-1], outer[-1]
+    seat_x = c1o + SCREW_SEAT
+    touches = 0
+    for ang in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+        off = np.array([0.0, np.cos(ang), np.sin(ang)]) * 0.0023
+        h = ray_hits(g, nail, rel(nail), o + off, d) - 0.3
+        touches += int(((h > seat_x - 0.032) & (h < seat_x)).sum())
+    print(f"   segundo orificio z {SECOND_Z*1000:.1f} mm: corticales {c1o*1000:.1f}/{c1i*1000:.1f} y {c2i*1000:.1f}/{c2o*1000:.1f} mm "
+          f"(ancho {(c2o - c1o)*1000:.1f} mm); punta en {seat_x*1000:.1f} (sale {(seat_x - c2o)*1000:.1f} mm); "
+          f"cortes de la rosca con el clavo: {touches}")
+    assert touches == 0, "la rosca tocaría el clavo"
+    # Manguito exterior en el segundo agujero (mismo largo y apoyo que en el primero) y perforaciones ya hechas.
+    sleeve1 = nodes[idx["Manguito_exterior_distal"]]
+    sleeve2 = len(nodes)
+    nodes.append({"name": "Manguito_exterior_distal_2", "mesh": sleeve1["mesh"], "rotation": sleeve1["rotation"],
+                  "translation": [sleeve1["translation"][0] + (c1o - outer_first(g, idx, Mc)), 0.0, SECOND_Z]})
+    nodes[conj]["children"].append(sleeve2)
+    for name, x0, x1 in (("Perforacion_primera_cortical_distal", c1o, c1i), ("Perforacion_segunda_cortical_distal", c2i, c2o)):
+        src_hole = nodes[idx[name]]
+        depth_mesh = g.doc["accessors"][g.doc["meshes"][src_hole["mesh"]]["primitives"][0]["attributes"]["POSITION"]]["max"][2]
+        nodes.append({"name": name + "_2", "mesh": src_hole["mesh"], "translation": [x0, 0.0, SECOND_Z],
+                      "rotation": src_hole["rotation"], "scale": [1.0, 1.0, (x1 - x0) / depth_mesh]})
+        nodes[conj]["children"].append(len(nodes) - 1)
+    # Segundo tornillo y atornillador: copias de los del 7.7 (mismas mallas).
+    s1, d1 = nodes[idx["Tornillo_cortical_distal"]], nodes[idx["Atornillador_bloqueo_distal"]]
+    q = np.array(s1["rotation"], float)
+    screw = len(nodes)
+    nodes.append({"name": "Tornillo_cortical_distal_2", "mesh": s1["mesh"], "rotation": q.tolist(), "scale": [TINY] * 3})
+    driver = len(nodes)
+    nodes.append({"name": "Atornillador_bloqueo_distal_2", "rotation": q.tolist(), "scale": [TINY] * 3, "children": []})
+    for ch in d1["children"]:
+        nodes.append({"name": nodes[ch]["name"] + "_2", "mesh": nodes[ch]["mesh"]})
+        nodes[driver]["children"].append(len(nodes) - 1)
+    nodes[conj]["children"] += [screw, driver]
+    T = 24.0
+    fps = 30
+    t = np.arange(0, T + 1e-9, 1 / fps)
+    ease = lambda a_, b_: smooth((t - a_) / (b_ - a_))
+    tracks = []
+    # Llega armado por el eje (1-7 s) hasta que la punta toca el hueso, atornilla (7,5-17,5 s) y el atornillador sale
+    # (18,5-22 s).
+    stage_x = c1o - 0.26
+    x_tip = stage_x + (c1o - stage_x) * ease(1.0, 7.0)
+    x_tip = np.where(t >= 7.5, c1o + (seat_x - c1o) * np.clip((t - 7.5) / 10.0, 0, 1), x_tip)
+    spin = np.where(t >= 7.5, (x_tip - c1o) / SCREW_PITCH * 2 * np.pi, 0.0)
+    rots = np.array([quat_mul(q, np.array([[0, 0, np.sin(s / 2), np.cos(s / 2)]]))[0] for s in spin])
+    tracks.append((screw, "translation", np.c_[x_tip, np.zeros(len(t)), np.full(len(t), SECOND_Z)], "LINEAR"))
+    tracks.append((screw, "rotation", rots, "LINEAR"))
+    tracks.append((screw, "scale", np.where((t >= 0.8)[:, None], 1.0, TINY) * np.ones((len(t), 3)), "STEP"))
+    x_drv = x_tip - SCREW_SOCKET - 0.30 * ease(18.5, 22.0)
+    tracks.append((driver, "translation", np.c_[x_drv, np.zeros(len(t)), np.full(len(t), SECOND_Z)], "LINEAR"))
+    tracks.append((driver, "rotation", rots, "LINEAR"))
+    tracks.append((driver, "scale", np.where(((t >= 0.8) & (t < 22.1))[:, None], 1.0, TINY) * np.ones((len(t), 3)), "STEP"))
+    new_input = g.append(t[:, None], "SCALAR")
+    clip["channels"], clip["samplers"] = [], []
+    for node, path, values, interp in tracks:
+        clip["samplers"].append({"input": new_input, "output": g.append(values, "VEC4" if path == "rotation" else "VEC3"),
+                                 "interpolation": interp})
+        clip["channels"].append({"sampler": len(clip["samplers"]) - 1, "target": {"node": node, "path": path}})
+    clip["name"] = "Paso7_8_segundo_tornillo_de_bloqueo_distal"
+    print(f"7.8: llega por el manguito 1-7 s; atornilla {(seat_x - c1o) / SCREW_PITCH:.0f} vueltas 7,5-17,5 s; "
+          f"el atornillador sale 18,5-22 s; dura {T:.0f} s")
+
+
+def outer_first(g, idx, Mc):
+    """Superficie de la primera cortical sobre el eje del primer tornillo (para apoyar igual el segundo manguito)."""
+    fem = idx["Femur_derecho"]
+    h = ray_hits(g, fem, np.linalg.inv(Mc) @ world_matrix(g, fem), np.array([-0.3, 0.0, GUIDE_Z]), np.array([1.0, 0.0, 0.0])) - 0.3
+    return h[0]
+
+
 if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
+    if action == "segundo_tornillo":         # paso 7.8, a partir del 7.7 ya ajustado (tmp-a24)
+        glb = Glb(src)
+        segundo_tornillo(glb)
+        glb.save(dst)
+        sys.exit()
     if action == "tornillo_distal":          # paso 7.7, a partir del 7.6 ya ajustado (tmp-a23)
         glb = Glb(src)
         tornillo_distal(glb, *sys.argv[4:8])
