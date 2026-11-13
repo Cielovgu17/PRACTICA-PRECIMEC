@@ -2806,8 +2806,90 @@ def tapones(g, *cap_stls):
           f"los demás se van a los 8,5 s; el elegido va sobre el eje 9-13 s; dura {T:.0f} s")
 
 
+# ---------- Paso 8.3: atornillador en T y tapón en el extremo del clavo ----------
+# Atornillador_tapon_1_cuerpo_T (mm): tubo hueco (canal Φ6,3) con punta hexagonal de 8 mm (z 0-7) y mango en T arriba
+# (z ~360-372). Atornillador_tapon_2_varilla_roscada: varilla Φ6 que pasa por el cuerpo; armada, su punta roscada M6
+# (z -10 a 0) sobresale 10 mm de la punta del cuerpo y tiene una perilla arriba (z ~372-380). Tapón de 10 mm: rosca
+# M12 por fuera (z 0-10,5, entra en el clavo), rosca interna en z 0-13 (donde entra la varilla) y hexágono de 8 mm
+# en z 13,8-20,8 (donde entra la punta del cuerpo).
+# Orden: la varilla entra en el cuerpo; el atornillador baja sobre el tapón y la varilla se enrosca en él (paso M6,
+# 1 mm) mientras la punta hexagonal entra en el hexágono; el conjunto baja al clavo y la T gira el tapón (paso M12 de
+# 1,5 mm, como el tornillo de conexión) hasta que su hombro se apoya en el extremo del clavo; la varilla se desenrosca
+# del tapón y el atornillador sale.
+CAP_SHOULDER = 0.0105        # z del tapón donde su hombro se apoya en el extremo del clavo
+CAP_DRIVE = 0.0138           # z del tapón donde queda la punta del cuerpo (fondo del hexágono)
+ROD_THREAD = 0.0092          # largo de rosca de la varilla que entra en el tapón
+ROD_PITCH, CAP_PITCH = 0.001, 0.0015
+
+
+def tapon_atornillador(g, body_stl, rod_stl):
+    nodes = g.doc["nodes"]
+    idx = {n["name"]: k for k, n in enumerate(nodes)}
+    freeze_final(g)
+    clip = g.doc["animations"][0]
+    conj = idx["Clavo_cefalomedular_conjunto"]
+    Mc = world_matrix(g, conj)
+    ax = NAIL_AXIS_C / np.linalg.norm(NAIL_AXIS_C)
+    nail = idx["Clavo_malla"]
+    Mn = np.linalg.inv(Mc) @ world_matrix(g, nail)
+    v = np.concatenate([g.array(p["attributes"]["POSITION"]).astype(float) for p in g.doc["meshes"][nodes[nail]["mesh"]]["primitives"]])
+    v = v @ Mn[:3, :3].T + Mn[:3, 3]
+    pr = v @ ax
+    top = v[pr > pr.max() - 0.0005].mean(0)
+    q = quat_between(np.array([0.0, 0.0, 1.0]), ax)
+    cap = idx["Tapon_extension_10mm"]
+    body, rod = len(nodes), len(nodes) + 1
+    nodes.append({"name": "Atornillador_tapon_cuerpo_T", "mesh": stl_mesh(g, body_stl, "Atornillador_tapon_cuerpo_T", [0.72, 0.74, 0.78, 1.0]),
+                  "rotation": q.tolist(), "scale": [TINY] * 3})
+    nodes.append({"name": "Atornillador_tapon_varilla", "mesh": stl_mesh(g, rod_stl, "Atornillador_tapon_varilla", [0.42, 0.45, 0.52, 1.0]),
+                  "rotation": q.tolist(), "scale": [TINY] * 3})
+    nodes[conj]["children"] += [body, rod]
+    T = 44.0
+    fps = 30
+    t = np.arange(0, T + 1e-9, 1 / fps)
+    ease = lambda a_, b_: smooth((t - a_) / (b_ - a_))
+    lin = lambda a_, b_: np.clip((t - a_) / (b_ - a_), 0, 1)
+    # Posición del tapón sobre el eje (z de su origen respecto del extremo del clavo).
+    s_cap = np.full(len(t), 0.040)                           # donde lo dejó el 8.2
+    s_cap = s_cap - 0.040 * ease(17.0, 20.0)                 # baja hasta apoyar la rosca en la entrada del clavo
+    screw_in = lin(20.5, 30.0)
+    s_cap = s_cap - CAP_SHOULDER * screw_in                  # avanza al girar hasta el hombro
+    cap_turn = CAP_SHOULDER * screw_in / CAP_PITCH * 2 * np.pi
+    # Cuerpo: llega desde arriba, baja sobre el tapón (11-13 s) y entra mientras la varilla se enrosca (13-16,5 s).
+    gap = 0.10 * (1 - ease(10.0, 12.5)) + 0.017 * ease(10.0, 12.5)
+    gap = gap - 0.017 * lin(13.0, 16.5)
+    gap = gap + 0.20 * ease(36.0, 40.0)                      # al final sale hacia arriba
+    s_body = s_cap + CAP_DRIVE + gap
+    # Varilla: entra por arriba en el cuerpo (2-7 s); se enrosca en el tapón; al final se desenrosca (31-35 s).
+    s_rod = s_body + 0.40 * (1 - ease(2.0, 7.0)) + ROD_THREAD * lin(31.0, 35.0)
+    engaged = np.clip(ROD_THREAD - np.clip(gap, 0, None), 0, ROD_THREAD)
+    engaged = np.where(t >= 31.0, ROD_THREAD * (1 - lin(31.0, 35.0)), engaged)
+    rod_turn = engaged / ROD_PITCH * 2 * np.pi
+    spin = lambda a: np.array([quat_mul(q, np.array([[0, 0, np.sin(x / 2), np.cos(x / 2)]]))[0] for x in a])
+    pos = lambda s: top[None, :] + s[:, None] * ax[None, :]
+    tracks = [(cap, "translation", pos(s_cap), "LINEAR"), (cap, "rotation", spin(cap_turn), "LINEAR"),
+              (body, "translation", pos(s_body), "LINEAR"), (body, "rotation", spin(cap_turn), "LINEAR"),
+              (rod, "translation", pos(s_rod), "LINEAR"), (rod, "rotation", spin(cap_turn + rod_turn), "LINEAR")]
+    shown = np.where(((t >= 0.5) & (t < 40.1))[:, None], 1.0, TINY) * np.ones((len(t), 3))
+    tracks += [(body, "scale", shown, "STEP"), (rod, "scale", shown, "STEP")]
+    new_input = g.append(t[:, None], "SCALAR")
+    clip["channels"], clip["samplers"] = [], []
+    for node, path, values, interp in tracks:
+        clip["samplers"].append({"input": new_input, "output": g.append(values, "VEC4" if path == "rotation" else "VEC3"),
+                                 "interpolation": interp})
+        clip["channels"].append({"sampler": len(clip["samplers"]) - 1, "target": {"node": node, "path": path}})
+    clip["name"] = "Paso8_3_atornillador_en_T_y_tapon"
+    print(f"8.3: varilla al cuerpo 2-7 s; al tapón 10-16,5 s (varilla {ROD_THREAD/ROD_PITCH:.0f} vueltas); al clavo 17-20 s; "
+          f"enrosca {CAP_SHOULDER/CAP_PITCH:.0f} vueltas 20,5-30 s; varilla se suelta 31-35 s; sale 36-40 s; dura {T:.0f} s")
+
+
 if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
+    if action == "tapon_atornillador":       # paso 8.3, a partir del 8.2 ya ajustado (tmp-a27)
+        glb = Glb(src)
+        tapon_atornillador(glb, sys.argv[4], sys.argv[5])
+        glb.save(dst)
+        sys.exit()
     if action == "tapones":                  # paso 8.2, a partir del 8.1 ya ajustado (tmp-a26)
         glb = Glb(src)
         tapones(glb, *sys.argv[4:8])
