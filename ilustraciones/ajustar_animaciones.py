@@ -2747,8 +2747,72 @@ def retiro_mango(g, src_51, src_71, key_stl=None):
     print(f"8.1: manguitos 0,5-5 s; brazo distal 6-17 s; llave y tornillo de conexión 18-31,4 s; mango 33-38 s; dura {T:.0f} s")
 
 
+# ---------- Paso 8.2: preparar el tapón indicado ----------
+# Tapon_clavo_cefalomedular(_ext5/_ext10/_ext15).stl (mm): rosca M12 de z 0 a ~10,5 mm (entra en el extremo del
+# clavo, como el tornillo de conexión), hexágono interno y cabeza; la cabeza crece con la extensión (0, 5, 10, 15 mm).
+# El extremo del clavo quedó ~10 mm bajo el borde del hueso (medido sobre su eje), así que se elige el de 10 mm.
+# Se muestran los cuatro en fila junto al hueso, se adelanta el de 10 mm, los otros se van y el elegido queda listo
+# sobre el eje del clavo para el 8.3.
+CAP_CHOSEN = 2
+
+
+def tapones(g, *cap_stls):
+    nodes = g.doc["nodes"]
+    idx = {n["name"]: k for k, n in enumerate(nodes)}
+    freeze_final(g)
+    clip = g.doc["animations"][0]
+    conj = idx["Clavo_cefalomedular_conjunto"]
+    Mc = world_matrix(g, conj)
+    ax = NAIL_AXIS_C / np.linalg.norm(NAIL_AXIS_C)
+    nail = idx["Clavo_malla"]
+    Mn = np.linalg.inv(Mc) @ world_matrix(g, nail)
+    v = np.concatenate([g.array(p["attributes"]["POSITION"]).astype(float) for p in g.doc["meshes"][nodes[nail]["mesh"]]["primitives"]])
+    v = v @ Mn[:3, :3].T + Mn[:3, 3]
+    pr = v @ ax
+    top = v[pr > pr.max() - 0.0005].mean(0)                 # centro del extremo del clavo
+    q = quat_between(np.array([0.0, 0.0, 1.0]), ax)
+    side = np.array([-1.0, 0.0, 0.0]) - ax * (-ax[0])       # hacia afuera (lateral), perpendicular al eje
+    side /= np.linalg.norm(side)
+    T = 16.0
+    fps = 30
+    t = np.arange(0, T + 1e-9, 1 / fps)
+    ease = lambda a_, b_: smooth((t - a_) / (b_ - a_))
+    tracks = []
+    names = ("Tapon_normal", "Tapon_extension_5mm", "Tapon_extension_10mm", "Tapon_extension_15mm")
+    for i, (path, name) in enumerate(zip(cap_stls, names)):
+        mesh = stl_mesh(g, path, name, [0.66, 0.68, 0.72, 1.0])
+        k = len(nodes)
+        nodes.append({"name": name, "mesh": mesh, "rotation": q.tolist(), "scale": [TINY] * 3})
+        nodes[conj]["children"].append(k)
+        row = top + ax * 0.045 + side * (0.050 + i * 0.026)   # en fila, al costado y por encima del hueso
+        pos = np.repeat(row[None, :], len(t), 0)
+        if i == CAP_CHOSEN:
+            ready = top + ax * 0.040                         # listo sobre el eje del clavo
+            pos = pos + (ease(4.0, 6.0) * 0.015)[:, None] * ax[None, :]
+            pos = pos + ease(9.0, 13.0)[:, None] * (ready - (row + ax * 0.015))[None, :]
+            show = np.where((t >= 0.5)[:, None], 1.0, TINY) * np.ones((len(t), 3))
+        else:
+            show = np.where(((t >= 0.5) & (t < 8.5))[:, None], 1.0, TINY) * np.ones((len(t), 3))
+        tracks.append((k, "translation", pos, "LINEAR"))
+        tracks.append((k, "scale", show, "STEP"))
+    new_input = g.append(t[:, None], "SCALAR")
+    clip["channels"], clip["samplers"] = [], []
+    for node, path, values, interp in tracks:
+        clip["samplers"].append({"input": new_input, "output": g.append(values, "VEC4" if path == "rotation" else "VEC3"),
+                                 "interpolation": interp})
+        clip["channels"].append({"sampler": len(clip["samplers"]) - 1, "target": {"node": node, "path": path}})
+    clip["name"] = "Paso8_2_preparar_el_tapon"
+    print(f"8.2: extremo del clavo en {np.round(top*1000, 1)} mm; tapones en fila 0,5 s; se adelanta el de 10 mm 4-6 s; "
+          f"los demás se van a los 8,5 s; el elegido va sobre el eje 9-13 s; dura {T:.0f} s")
+
+
 if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
+    if action == "tapones":                  # paso 8.2, a partir del 8.1 ya ajustado (tmp-a26)
+        glb = Glb(src)
+        tapones(glb, *sys.argv[4:8])
+        glb.save(dst)
+        sys.exit()
     if action == "retiro_mango":             # paso 8.1, a partir del 7.8 ya ajustado (tmp-a25)
         glb = Glb(src)
         retiro_mango(glb, *sys.argv[4:7])
