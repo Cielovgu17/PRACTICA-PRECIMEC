@@ -1910,6 +1910,86 @@ def retiro_proximal(g, mount_glb):
           f"quedan clavo, hoja y mango; dura {T:.0f} s")
 
 
+# ---------- Perilla del brazo de soporte (6.1 y 6.9): girar sobre su propio eje ----------
+# La pista original hacía girar la perilla alrededor de un eje algo distinto al de su rosca, y la compensaba con la
+# posición: el centro bailaba ~1 mm y el eje se inclinaba ~1°. Se rehace: en cada instante, visto desde el brazo, el
+# centro de la perilla queda sobre la línea de su eje (tal como está asentada) y el giro es solo alrededor de ese eje.
+# El avance y el ángulo de cada instante se conservan.
+def perilla_en_su_eje(g, knob_name="Pieza_Roscada_perilla_M8", arm_name="Varilla_Refuerzo_brazo_de_soporte"):
+    nodes = g.doc["nodes"]
+    knob = g.node(knob_name)
+    pts = np.vstack([g.array(p["attributes"]["POSITION"]).astype(float) for p in g.doc["meshes"][knob["mesh"]]["primitives"]])
+    mean = pts.mean(0)
+    w, v = np.linalg.eigh(np.cov((pts - mean).T))
+    d, c = v[:, 2], mean                                    # primera idea del eje: la dirección más larga de la pieza
+    for _ in range(4):                                      # se afina con los centros de rodajas redondas de la pieza
+        e1 = np.cross(d, [0, 0, 1] if abs(d[2]) < 0.9 else [1, 0, 0]); e1 /= np.linalg.norm(e1)
+        e2 = np.cross(d, e1)
+        s, x, y = (pts - c) @ d, (pts - c) @ e1, (pts - c) @ e2
+        edges = np.linspace(s.min(), s.max(), 25)
+        cents = []
+        for a_, b_ in zip(edges[:-1], edges[1:]):
+            sel = (s >= a_) & (s < b_)
+            if sel.sum() > 50:
+                cents.append(c + ((a_ + b_) / 2) * d + (x[sel].max() + x[sel].min()) / 2 * e1 + (y[sel].max() + y[sel].min()) / 2 * e2)
+        cents = np.array(cents)
+        c = cents.mean(0)
+        d_new = np.linalg.svd(cents - c)[2][0]
+        d = d_new if d_new @ d > 0 else -d_new
+    arm = g.node(arm_name)
+    assert np.allclose(arm.get("rotation", [0, 0, 0, 1]), [0, 0, 0, 1]), "el brazo no debe estar girado"
+    for clip in g.doc["animations"]:
+        tt = g.track(clip, knob_name, "translation")
+        tq = g.track(clip, knob_name, "rotation")
+        ts = g.track(clip, knob_name, "scale")
+        if not (tt and tq):
+            continue
+        t = g.array(tt[0])[:, 0].astype(float)
+        T = g.array(tt[1]).astype(float)
+        Q = g.array(tq[1]).astype(float)
+        S = g.array(ts[1]).astype(float) if ts else np.ones((len(t), 3))
+        ta = g.track(clip, arm_name, "translation")
+        A = sample((g.array(ta[0])[:, 0].astype(float), g.array(ta[1]).astype(float), "LINEAR"), t) if ta \
+            else np.tile(np.array(arm.get("translation", [0, 0, 0]), float), (len(t), 1))
+        vis = S.max(1) > 0.5
+        R = np.array([quat_matrix(q / np.linalg.norm(q)) for q in Q])
+        center = T + np.einsum("nij,j->ni", R, c) - A            # centro de la perilla, visto desde el brazo
+        ref = np.flatnonzero(vis)[np.argmax(center[vis, 0])]     # asentada: lo más metida en el brazo (+x)
+        R_ref, p_ref = R[ref], center[ref]
+        a = R_ref @ d
+        q_ref = Q[ref] / np.linalg.norm(Q[ref])
+        q_ref_inv = np.array([-q_ref[0], -q_ref[1], -q_ref[2], q_ref[3]])
+        newT, newQ = T.copy(), Q.copy()
+        drift = tilt = 0.0
+        for k in np.flatnonzero(vis):
+            q = Q[k] / np.linalg.norm(Q[k])
+            rel = quat_mul(q, q_ref_inv[None, :])[0]            # giro desde la posición asentada
+            twist = np.array([*((rel[:3] @ a) * a), rel[3]])     # solo la parte del giro alrededor del eje
+            twist /= np.linalg.norm(twist)
+            qn = quat_mul(twist, q_ref[None, :])[0]
+            Rn = quat_matrix(qn)
+            p = p_ref + ((center[k] - p_ref) @ a) * a
+            drift = max(drift, np.linalg.norm(center[k] - p))
+            tilt = max(tilt, np.degrees(np.arccos(np.clip(abs((R[k] @ d) @ a), 0, 1))))
+            newQ[k] = qn if qn @ Q[k] >= 0 else -qn
+            newT[k] = A[k] + p - Rn @ c
+        # El punto de giro de la pieza quedaba a ~24 cm de ella: entre cuadro y cuadro el visor mueve ese punto en línea
+        # recta mientras la pieza gira, y la perilla tiembla (~1 mm). Se pasa el punto de giro al centro de la perilla.
+        newR = np.array([quat_matrix(q / np.linalg.norm(q)) for q in newQ])
+        newT = newT + np.einsum("nij,nj->ni", newR, S * c)
+        g.set_array(tt[1], newT.astype(np.float32))
+        g.set_array(tq[1], newQ.astype(np.float32))
+        print(f"{clip['name']}: perilla en su eje (antes se salía hasta {drift*1000:.2f} mm y se inclinaba {tilt:.2f}°)")
+    base_q = np.array(knob.get("rotation", [0, 0, 0, 1]), float)
+    knob["translation"] = (np.array(knob.get("translation", [0, 0, 0]), float)
+                           + quat_matrix(base_q) @ (np.array(knob.get("scale", [1, 1, 1]), float) * c)).tolist()
+    used = [p["attributes"]["POSITION"] for m in g.doc["meshes"] for p in m["primitives"]]
+    for p in g.doc["meshes"][knob["mesh"]]["primitives"]:
+        assert used.count(p["attributes"]["POSITION"]) == 1, "los puntos de la perilla los usa otra pieza"
+        assert sum(n.get("mesh") == knob["mesh"] for n in nodes) == 1, "la malla de la perilla la usa otra pieza"
+        g.set_array(p["attributes"]["POSITION"], (g.array(p["attributes"]["POSITION"]).astype(float) - c).astype(np.float32))
+
+
 # ---------- Paso 7.1: brazo de puntería distal ----------
 # Brazo_Punteria_Distal_PFNA_E29-6-1824-2.stl y Brazo_Punteria_Perilla_Tornillo_M8.stl vienen "montados en el mango",
 # en las coordenadas del clavo (mm). Sus agujeros de puntería (a lo largo de x) quedan a 63, 83 y 103 mm de la punta
@@ -2885,6 +2965,11 @@ def tapon_atornillador(g, body_stl, rod_stl):
 
 if __name__ == "__main__":
     action, src, dst = sys.argv[1:4]
+    if action == "perilla_eje":              # pasos 6.1 y 6.9 ya terminados: la perilla gira sobre su propio eje
+        glb = Glb(src)
+        perilla_en_su_eje(glb)
+        glb.save(dst)
+        sys.exit()
     if action == "tapon_atornillador":       # paso 8.3, a partir del 8.2 ya ajustado (tmp-a27)
         glb = Glb(src)
         tapon_atornillador(glb, sys.argv[4], sys.argv[5])
