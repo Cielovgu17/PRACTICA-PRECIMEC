@@ -6,3 +6,7 @@ __pycache__/
 *.db
 *.db-*
 *.zip
+
+# Copias de trabajo de las animaciones (nombres internos); en el repositorio van solo las de nombre «Paso X.Y - ...»
+animaciones/*.glb
+!animaciones/Paso *.glb

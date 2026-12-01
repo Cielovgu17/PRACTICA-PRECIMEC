@@ -11,16 +11,38 @@ estas son copias con las correcciones aplicadas por las herramientas de `ilustra
   canulada de Φ16,5 mm baja hasta que su tope toca la camisa. `femur_limpio.py` tapa el orificio que traía el
   modelo en el lugar anterior.
 
-| Archivo | Paso |
+Cada archivo lleva el número del paso del instructivo en el que se ve (etapa.subpaso). Se abren con cualquier visor de GLB, por ejemplo https://gltf-viewer.donmccurdy.com/.
+
+| Paso | Archivo |
 |---|---|
-| apertura_canal_medular_KTO-PFNA_completo - entrada en la punta.glb | 3.1 Entregar el abridor canulado |
-| Animación Fresado del canal medular Sub 2 - entrada en la punta.glb | 3.2 Montar y entregar el pin guía roscado |
-| Animación Fresado del canal medular Sub 3 (retiro trocar) - entrada en la punta.glb | 3.3 Retirar el mango y entregar el protector de tejidos |
-| paso4_broca_canulada_KTO-PFNA - entrada en la punta.glb | 3.4 Montar y entregar la broca canulada para el fresado proximal |
-| paso10_montaje_varilla_refuerzo_KTO-PFNA.glb | 6.1 Instalar y fijar el brazo de soporte |
-| paso11_conjunto_guias_KTO-PFNA.glb | 6.2 Armar y pasar el conjunto de guías (el trocar se queda; se aprieta la tuerca) |
-| paso12_pin_guia_roscado_KTO-PFNA - centrado en la cabeza.glb | 6.3 Retirar el trocar, montar el pin guía roscado y asistir la perforación |
-| Animacion_Insercion_Hoja_PFNA.glb | 6.8 Entregar el martillo para impactar la hoja |
+| 4.1 | Paso 4.1 - Entregar el punzón canulado.glb |
+| 4.2 | Paso 4.2 - Montar y entregar el pin guía roscado.glb |
+| 4.3 | Paso 4.3 - Retirar el mango y entregar el protector de tejidos.glb |
+| 4.4 | Paso 4.4 - Montar y entregar la broca canulada para el fresado proximal.glb |
+| 4.5 | Paso 4.5 - Montar y entregar escariador flexible en el perforador.glb |
+| 5.1 y 5.2 | Paso 5.1 y 5.2 - Fijar el clavo en el mango e introducirlo.glb |
+| 5.3 | Paso 5.3 - Colocar el impactor.glb |
+| 5.4 | Paso 5.4 - Entregar el martillo.glb |
+| 5.5 | Paso 5.5 - Retirar el impactor y recibir las piezas.glb |
+| 6.1 | Paso 6.1 - Instalar y fijar el brazo de soporte.glb |
+| 6.2 | Paso 6.2 - Armar y pasar el conjunto de guías.glb |
+| 6.3 | Paso 6.3 - Retirar el trocar, montar el pin guía roscado y asistir la perforación.glb |
+| 6.4 | Paso 6.4 - Entregar el medidor de profundidad.glb |
+| 6.5 | Paso 6.5 - Entregar la broca para la cortical proximal.glb |
+| 6.6 | Paso 6.6 - Montar la broca canulada con tope y perforar hasta el limitador.glb |
+| 6.7 y 6.8 | Paso 6.7 y 6.8 - Acoplar la hoja al impactador e introducirla con el martillo.glb |
+| 6.9 | Paso 6.9 - Recibir el instrumental proximal.glb |
+| 7.1 | Paso 7.1 - Fijar el brazo de puntería distal.glb |
+| 7.2 | Paso 7.2 - Pasar las guías de bloqueo distal.glb |
+| 7.3 | Paso 7.3 - Entregar el pin guía y la broca de Φ4 mm.glb |
+| 7.4 | Paso 7.4 - Ajustar el tope de la broca.glb |
+| 7.5 | Paso 7.5 - Asistir la perforación de la cortical opuesta.glb |
+| 7.6 | Paso 7.6 - Entregar el medidor de profundidad.glb |
+| 7.7 | Paso 7.7 - Entregar el tornillo de bloqueo distal.glb |
+| 7.8 | Paso 7.8 - Preparar el segundo tornillo si el bloqueo es estático.glb |
+| 8.1 | Paso 8.1 - Recibir el instrumental no implantable.glb |
+| 8.2 | Paso 8.2 - Preparar el tapón indicado.glb |
+| 8.3 | Paso 8.3 - Montar y entregar el tapón.glb |
 
 Bloqueo proximal: para que el pin guía vaya por el centro de la cabeza sin que las piezas se atraviesen, se conserva el ángulo del instrumental (CCD 130°) y `ajustar_animaciones.py` baja 25 mm el orificio de la hoja en el clavo (la parte proximal gruesa queda más larga; se aplica en todos los pasos desde el 5.1) y alarga 25 mm el tramo recto del brazo de soporte. Las guías, el perforador y el pin bajan lo mismo, sin girar.
 
